@@ -1,0 +1,25 @@
+name: Smoke
+
+# Behavior-first installer smoke tests (Ticket T10d). Both runners ship
+# pwsh preinstalled — windows-latest exercises the real Windows semantics,
+# ubuntu-latest keeps the tests honest about their hermetic (offline, no
+# machine mutation) claims. No secrets are used.
+on:
+  push:
+    branches: [dev]
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.ps1 dry-run smoke
+        shell: pwsh
+        run: ./tests/install-dryrun-smoke.ps1
+      - name: launcher smoke
+        shell: pwsh
+        run: ./tests/launcher-smoke.ps1

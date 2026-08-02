@@ -45,6 +45,9 @@ function Get-GlyphuxArchitecture {
 # Get-GlyphuxReleaseAsset: resolves the release the installer consumes.
 #   -Version 'latest'  -> query the GitHub API for the latest release tag
 #   -Version 'vX.Y.Z'  -> pinned, fully offline (no API call)
+#   -DryRun            -> the dry-run network contract: with 'latest', print
+#     the resolution as a plan step and return the placeholder URL pattern
+#     instead of calling the API — zero network in dry mode, ever.
 # Asset names use the committed VERSION (no leading "v"); the download path
 # uses the tag (v-prefixed) — the contract's exact shape.
 function Get-GlyphuxReleaseAsset {
@@ -52,14 +55,23 @@ function Get-GlyphuxReleaseAsset {
     param(
         [Parameter(Mandatory)][string]$Version,
         [Parameter(Mandatory)][string]$Arch,
-        [string]$ApiBase = 'https://api.github.com'
+        [string]$ApiBase = 'https://api.github.com',
+        [switch]$DryRun
     )
     if ($Version -eq 'latest') {
-        $rel = Invoke-RestMethod -Uri "$ApiBase/repos/glyphux/glyphux/releases/latest"
-        $Version = $rel.tag_name
+        if ($DryRun) {
+            Write-Output 'Resolve latest release via GitHub API'
+            # Version stays 'latest' -> placeholder URL pattern below.
+        }
+        else {
+            $rel = Invoke-RestMethod -Uri "$ApiBase/repos/glyphux/glyphux/releases/latest"
+            $Version = $rel.tag_name
+        }
     }
     $fileVer = $Version -replace '^v', ''
-    $tag = if ($Version -like 'v*') { $Version } else { "v$Version" }
+    if ($Version -like 'v*') { $tag = $Version }
+    elseif ($Version -eq 'latest') { $tag = 'latest' }
+    else { $tag = "v$Version" }
     $base = "https://github.com/glyphux/glyphux/releases/download/$tag"
     $zip = "glyphux-$fileVer-windows-$Arch.zip"
     return [pscustomobject]@{
@@ -148,6 +160,7 @@ function Invoke-GlyphuxInstall {
     New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 
     # 5. Start Menu shortcut to the daemon.
+    New-Item -ItemType Directory -Force -Path $ShortcutDir | Out-Null
     $ws = New-Object -ComObject WScript.Shell
     $sc = $ws.CreateShortcut($lnk)
     $sc.TargetPath = $glyphuxd
@@ -162,10 +175,16 @@ function Invoke-GlyphuxInstall {
 }
 
 # Main flow — runs only when executed as a script (dot-sourcing imports the
-# functions for tests without installing anything).
+# functions for tests without installing anything). Network errors surface
+# as one clear user-facing message; success behavior is unchanged.
 if ($MyInvocation.InvocationName -ne '.') {
-    $resolvedVersion = if ($env:GLYPHUX_VERSION) { $env:GLYPHUX_VERSION } else { 'latest' }
-    $asset = Get-GlyphuxReleaseAsset -Version $resolvedVersion -Arch (Get-GlyphuxArchitecture)
-    $dry = $DryRun -or $WhatIfPreference
-    Invoke-GlyphuxInstall -ZipUrl $asset.ZipUrl -SumsUrl $asset.SumsUrl -ZipName $asset.ZipName -Version $asset.Version -DryRun:$dry
+    try {
+        $dry = $DryRun -or $WhatIfPreference
+        $resolvedVersion = if ($env:GLYPHUX_VERSION) { $env:GLYPHUX_VERSION } else { 'latest' }
+        $asset = Get-GlyphuxReleaseAsset -Version $resolvedVersion -Arch (Get-GlyphuxArchitecture) -DryRun:$dry
+        Invoke-GlyphuxInstall -ZipUrl $asset.ZipUrl -SumsUrl $asset.SumsUrl -ZipName $asset.ZipName -Version $asset.Version -DryRun:$dry
+    }
+    catch {
+        throw "glyphux install failed: failed to reach the release server — check connectivity or set GLYPHUX_VERSION ($($_.Exception.Message))"
+    }
 }
