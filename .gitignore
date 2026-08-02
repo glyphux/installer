@@ -1,0 +1,26 @@
+# Build / download outputs
+dist/
+build/
+out/
+
+# Local data and logs
+logs/
+*.log
+
+# Secrets and certificates — never commit these
+*.pfx
+*.p12
+*.pem
+*.key
+certs/
+secrets/
+
+# OS noise
+.DS_Store
+Thumbs.db
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*~
