@@ -23,3 +23,11 @@ jobs:
       - name: launcher smoke
         shell: pwsh
         run: ./tests/launcher-smoke.ps1
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint packaging scripts (bash -n, shellcheck when present)
+        shell: bash
+        run: bash tests/build-scripts-lint.sh

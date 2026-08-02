@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Glyphux
+Comment=Glyphux daemon and web wizard
+Exec=glyphuxd
+Icon=glyphux
+Terminal=false
+Categories=Utility;
+StartupNotify=false
