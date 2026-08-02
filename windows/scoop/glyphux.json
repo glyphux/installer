@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ScoopInstaller/Scoop/master/schema.json",
+  "homepage": "https://github.com/glyphux/glyphux",
+  "description": "Glyphux developer CLI (daemon + web wizard install via the full installer).",
+  "license": "Apache-2.0",
+  "version": "0.2.0",
+  "url": "https://github.com/glyphux/glyphux/releases/download/v0.2.0/glyphux-0.2.0-windows-amd64.zip",
+  "hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "bin": "glyphux.exe",
+  "post_install": [
+    "Write-Host \"Glyphux CLI installed. The daemon (glyphuxd) is not installed by Scoop — run the full installer (windows/install.ps1 in glyphux/installer) to get the daemon, its Start Menu entry, and the web wizard.\""
+  ],
+  "notes": [
+    "Scoop installs the CLI only, per the 'Scoop soon' decision.",
+    "The hash placeholder is filled from the release's SHA256SUMS at release time."
+  ]
+}

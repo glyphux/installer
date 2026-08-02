@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Glyphux.app launcher (Ticket T10e, macos/app bundle template).
+#
+# The .app bundle contains the binaries named "glyphuxd" and "glyphux" in
+# Contents/MacOS (copied in at build time by dmg/build-dmg.sh from a release
+# build dir). This script execs the daemon so the app has a real, stable
+# entry point; the daemon owns the HTTP/setup surface, so no UI lives here
+# (Option C: the daemon's web wizard is the UI).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+DAEMON="$HERE/glyphuxd"
+
+if [ ! -x "$DAEMON" ]; then
+    echo "Glyphux.app: glyphuxd not found next to launcher ($DAEMON)." >&2
+    echo "The bundle was not assembled — build it with dmg/build-dmg.sh." >&2
+    exit 1
+fi
+
+# Exec: the daemon becomes the app's process (clean lifecycle, no orphan).
+exec "$DAEMON" "$@"

@@ -1,5 +1,7 @@
 # glyphux/installer
 
+![Smoke CI](https://github.com/glyphux/installer/actions/workflows/smoke.yml/badge.svg)
+
 The installer repository for **glyphux** — per the owner's three-repo split,
 installer/registry work lives in their own repositories, never in
 `glyphux/glyphux` (the core repo) `dev` branch.
@@ -45,6 +47,14 @@ Platform matrix (5): `linux/amd64`, `linux/arm64`, `darwin/amd64`,
 - `launcher/` — Option C (no UI): locate the daemon, start it, poll its
   HTTP health endpoint, open the browser.
 - `tests/` — behavior-first smoke tests (run with `pwsh`).
+
+## Testing
+
+The smoke tests (`tests/install-dryrun-smoke.ps1`, `tests/launcher-smoke.ps1`)
+run in CI on both `windows-latest` and `ubuntu-latest` (pwsh is preinstalled
+on both). Locally, a patched PowerShell is required (≥ 7.2.9 / ≥ 7.3.3) due
+to the `Expand-Archive` zip-slip CVE; the installer mitigates it by only
+extracting checksum-verified archives from the trusted release source.
 
 ## Security
 
