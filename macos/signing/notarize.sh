@@ -32,9 +32,10 @@ echo "==> codesign verification"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
 echo "==> notarytool submit $DMG"
-xcrun notarytool submit "$DMG" --keychain-profile "glyphux-notary" --wait \
-    --credential "$APPLE_NOTARY" 2>/dev/null || \
-    xcrun notarytool submit "$DMG" --wait --credential "$APPLE_NOTARY"
+# One auth path only: the env-supplied credential (APPLE_NOTARY). The
+# --keychain-profile variant was dropped — passing it together with
+# --credential is contradictory and guaranteed to fail.
+xcrun notarytool submit "$DMG" --wait --credential "$APPLE_NOTARY"
 
 echo "==> staple $DMG"
 xcrun stapler staple "$DMG"
