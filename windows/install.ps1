@@ -110,7 +110,7 @@ function Test-GlyphuxChecksum {
     }
     $got = (Get-FileHash -Algorithm SHA256 -Path $ZipPath).Hash.ToLowerInvariant()
     if ($got -ne $want.ToLowerInvariant()) {
-        throw "checksum mismatch for $ZipName: want $want, got $got"
+        throw "checksum mismatch for ${ZipName}: want $want, got $got"
     }
     return $true
 }
