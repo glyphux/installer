@@ -34,6 +34,14 @@ function Get-GlyphuxLocalAppData {
     return Join-Path $HOME 'AppData\Local'
 }
 
+# Get-GlyphuxShortcutDir: %APPDATA%\Microsoft\Windows\Start Menu\Programs
+# with a fallback — APPDATA is Windows-only, and the smoke tests run on
+# ubuntu-latest too, so the default must never bind a null Path.
+function Get-GlyphuxShortcutDir {
+    $base = if ($env:APPDATA) { $env:APPDATA } else { Get-GlyphuxLocalAppData }
+    return Join-Path $base 'Microsoft\Windows\Start Menu\Programs'
+}
+
 # Get-GlyphuxArchitecture: the PROCESSOR_ARCHITECTURE -> goarch mapping used
 # by the artifact contract ("amd64" | "arm64").
 function Get-GlyphuxArchitecture {
@@ -126,7 +134,7 @@ function Invoke-GlyphuxInstall {
         [string]$Version = 'unknown',
         [string]$InstallRoot = (Join-Path (Get-GlyphuxLocalAppData) 'Programs\Glyphux'),
         [string]$DataDir = (Join-Path (Get-GlyphuxLocalAppData) 'Glyphux'),
-        [string]$ShortcutDir = (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
+        [string]$ShortcutDir = (Get-GlyphuxShortcutDir),
         [switch]$DryRun
     )
     $glyphuxd = Join-Path $InstallRoot 'glyphuxd.exe'
