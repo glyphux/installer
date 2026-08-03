@@ -64,6 +64,18 @@ jobs:
       - name: Lint packaging scripts (bash -n, shellcheck when present)
         shell: bash
         run: bash tests/build-scripts-lint.sh
+      # I7/I8 behavior contracts (S16/S17/S18) — static assertions only on
+      # the lint job (no macOS/hdiutil/appimagetool needed; the conditional
+      # full builds run in packaging.yml on real runners).
+      - name: S16 static contract (macOS DMG) + plist version consistency
+        shell: bash
+        run: bash tests/macos-build.sh --static
+      - name: S17 static contract (notarize.sh argv-safe auth)
+        shell: bash
+        run: bash tests/macos-notarize.sh
+      - name: S18 static contract (Linux AppImage)
+        shell: bash
+        run: bash tests/linux-appimage.sh --static
       # Scoop manifest hash check — NON-BLOCKING in dev/PR CI (C1). The
       # manifest ships an all-zeros placeholder hash until the real 0.2.0
       # release exists, so this step is red by design; continue-on-error
