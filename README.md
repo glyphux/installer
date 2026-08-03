@@ -43,10 +43,83 @@ Platform matrix (5): `linux/amd64`, `linux/arm64`, `darwin/amd64`,
 ## Layout
 
 - `windows/` — the Windows installer (`install.ps1`): single-user, no
-  admin, no service (locked decision).
+  admin, no service (locked decision). Also the graphical wrapper
+  (`setup.iss`, see below).
 - `launcher/` — Option C (no UI): locate the daemon, start it, poll its
   HTTP health endpoint, open the browser.
 - `tests/` — behavior-first smoke tests (run with `pwsh`).
+
+## Graphical installer (setup.exe)
+
+`windows/setup.iss` is an Inno Setup 6 script that produces a
+**double-clickable `Glyphux-Setup-<version>.exe`** for non-technical users.
+It is a THIN WRAPPER by design: it packages the same engine
+(`windows/install.ps1` + `launcher/launcher.ps1`) and its `[Code]` step
+executes the engine, which does the download, verification (manifest
+signature → manifest↔SHA256SUMS → zip-vs-manifest), zip-slip-safe
+extraction, transactional install, rollback, state, and Start Menu shortcut
+creation. There is **no reimplemented install logic** in the `.iss` (the
+static test `tests/setup-iss.ps1` fails if any is added). Same locked
+decisions as the engine: per-user (`%LOCALAPPDATA%\Programs\Glyphux`), no
+admin, no service.
+
+Engine failures are never silent: the engine runs from a `[Code]`
+`Exec(...)` (not a `[Run]` entry — Inno ignores `[Run]` exit codes), the
+`ResultCode <> 0` check shows a critical dialog naming the failure and the
+install log (`%LOCALAPPDATA%\Glyphux\logs`) and aborts the wizard
+(`RaiseException`), so a failed checksum/signature/health install never
+presents a "Setup completed" success.
+
+Uninstall ownership: `[UninstallRun]` runs `windows/install.ps1 -Uninstall`
+first, so Control-Panel uninstall removes the engine's `versions\`,
+`current` junction, `state.json`/`current.json` and the Start Menu shortcut
+(the engine preserves user data under `%LOCALAPPDATA%\Glyphux` by
+default); Inno then removes whatever remains of the `{app}` payload.
+
+### Build
+
+Requires Inno Setup 6.3+ (for `x64compatible` / ARM64-capable
+`ArchitecturesAllowed`). The version is NEVER hardcoded in the script —
+it is injected from the single-source `VERSION` file:
+
+```sh
+ISCC.exe /DVersion=$(cat VERSION) windows/setup.iss
+```
+
+Missing `/DVersion` fails the compile (`#ifndef Version` → `#error`), so a
+stale or unknown-version setup cannot be built silently. Output lands in
+`build/setup/Glyphux-Setup-<version>.exe` (gitignored). The engine accepts
+the same bare version (`Test-GlyphuxVersion`), keeping setup.exe and the
+installed release consistent.
+
+### Signing
+
+Signing is strictly opt-in via a preprocessor guard — no cert path is
+hardcoded in the script:
+
+```sh
+ISCC.exe /DVersion=$(cat VERSION) /DSignTool="... signtool command using \"$f\" ..." windows/setup.iss
+```
+
+The release pipeline supplies `/DSignTool` from secrets only; without it
+the setup is built unsigned (dev). The pinned release public key
+(`keys/release-pubkey.asc`) is included only when a release build passes
+`/DIncludeReleaseKey=1`. **Pairing rule (SX-3):** a key-bundled setup must
+be paired ONLY with a genuinely signed core release — whenever the release
+pipeline passes `/DIncludeReleaseKey=1` it MUST also set the signing
+secrets (and `/DSignTool`). If the core manifest is unsigned or the
+signature is missing/refused, the engine fails closed ("unsigned release
+not permitted" / "no pinned public key") and the `[Code]` error dialog
+surfaces that failure instead of a silent success.
+
+### CI
+
+- `smoke.yml` runs the static `setup-iss` contract (S12/S13) on both
+  runners in the hermetic engine suite.
+- `setup-exe.yml` (windows-latest) installs Inno Setup, runs the static
+  contract, runs the compile smoke (`tests/setup-compile.ps1` — compile
+  only, the produced setup.exe is never executed), and uploads the setup
+  artifact. No signing cert in dev CI.
 
 ## Testing
 

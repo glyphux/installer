@@ -1,0 +1,33 @@
+name: Setup EXE
+
+# I6 setup.exe wrapper CI: static S12/S13 contract + S14 compile smoke on
+# windows-latest (Inno Setup installed there). Hermetic by design: no real
+# install is ever RUN (compile-only — the produced setup.exe is never
+# executed), and no signing cert is used in dev CI (SignTool is opt-in via
+# /DSignTool, only supplied by the release pipeline from secrets).
+# Version flows from the single source: the repo VERSION file -> /DVersion.
+on:
+  push:
+    branches: [dev]
+  pull_request:
+
+jobs:
+  build-setup:
+    name: setup.exe (S12-S14)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Static setup.iss contract (S12 + S13)
+        shell: pwsh
+        run: ./tests/setup-iss.ps1
+      - name: Compile smoke (S14, compile-only — never run the setup.exe)
+        shell: pwsh
+        run: ./tests/setup-compile.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glyphux-setup
+          path: build/setup/Glyphux-Setup-*.exe
+          if-no-files-found: error
