@@ -189,9 +189,20 @@ design; the release pipeline signs before publishing.
   --static`, `tests/macos-notarize.sh`, `tests/linux-appimage.sh --static`)
   plus `build-scripts-lint.sh` (bash -n + shellcheck).
 - `macos-dmg` (macos-latest): hermetic S16 build — asserts a UDZO
-  `Glyphux-<version>.dmg` and uploads it as an artifact.
-- `linux-appimage` (ubuntu-latest): installs appimagetool, hermetic S18
-  build — asserts `Glyphux-<version>-x86_64.AppImage` and uploads it.
+  `Glyphux-<version>.dmg` and uploads it as **`glyphux-dmg-smoke`**.
+- `linux-appimage` (ubuntu-latest): installs the **pinned** appimagetool
+  `1.9.1` (sha256-verified; never `continuous`), hermetic S18 build — asserts
+  `Glyphux-<version>-x86_64.AppImage` and uploads it as
+  **`glyphux-appimage-smoke`**.
+
+> These CI packages are **smoke fixtures, not shippable products** (MAC-5):
+> they pack placeholder `glyphuxd`/`glyphux` stub binaries and a synthetic
+> icon, and exist only to prove the packaging pipeline end-to-end. Shipping
+> requires real assets — the real `AppIcon.icns`
+> (`macos/app/Contents/Resources/`) and `linux/desktop/glyphux.png` must be
+> committed, the real release binaries supplied via `BUILD_DIR`, and the
+> release pipeline must run the sign/notarize step with secrets. The build
+> scripts fail closed without those assets, by design.
 
 ## Testing
 

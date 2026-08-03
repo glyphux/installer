@@ -54,7 +54,11 @@ echo "==> codesign verification"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
 echo "==> notarytool submit $DMG"
-xcrun notarytool submit "$DMG" --wait "${NOTARY_AUTH[@]}"
+# MAC-2: macOS ships stock bash 3.2, where "${arr[@]}" on an EMPTY array
+# errors under `set -u` (pre-bash-4.4). The "${arr[@]+...}" idiom expands
+# to the elements only when the array is non-empty — safe on 3.2 — while
+# still quoting each element (profile names may contain spaces).
+xcrun notarytool submit "$DMG" --wait "${NOTARY_AUTH[@]+${NOTARY_AUTH[@]}}"
 
 echo "==> staple $DMG"
 xcrun stapler staple "$DMG"

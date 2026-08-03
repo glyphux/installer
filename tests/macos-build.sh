@@ -33,29 +33,28 @@ if printf '%s' "$SRC" | grep -Fq 'VERSION required'; then ok "version-required m
 if printf '%s' "$SRC" | grep -Fq '^[0-9]'; then ok "version validated with a bare-semver regex"; else fail "no version validation regex"; fi
 if printf '%s' "$SRC" | grep -Fq 'GLYPHUX_ROOT'; then ok "ROOT overridable (hermetic builds)"; else fail "ROOT not overridable"; fi
 
-echo "-- StaticS: artifact naming + version is derived from arg/env/VERSION"
+echo "-- Static: artifact naming + version is derived from arg/env/VERSION"
 # shellcheck disable=SC2016  # literal '$VERSION' is the grep pattern, not expansion
 if printf '%s' "$SRC" | grep -Fq 'Glyphux-$VERSION.dmg'; then ok "produced dmg is Glyphux-<version>.dmg"; else fail "dmg name is not Glyphux-<version>.dmg"; fi
 
-echo "-- StaticS: fail-fast guards"
+echo "-- Static: fail-fast guards"
 if printf '%s' "$SRC" | grep -Fq 'command -v hdiutil'; then ok "hdiutil presence guard"; else fail "no hdiutil presence guard"; fi
 if printf '%s' "$SRC" | grep -Fq 'BUILD_DIR must contain executable glyphuxd and glyphux'; then ok "release binaries guard"; else fail "no release-binaries guard"; fi
 if printf '%s' "$SRC" | grep -Fq 'Info.plist missing in app template'; then ok "Info.plist guard"; else fail "no Info.plist guard"; fi
 
-echo "-- StaticS: codesign is opt-in (never a hardcoded identity)"
+echo "-- Static: codesign is opt-in (never a hardcoded identity)"
 # shellcheck disable=SC2016  # literal pattern
 if printf '%s' "$SRC" | grep -Fq '${APPLE_CERT:-}'; then ok "codesign gated on APPLE_CERT (opt-in)"; else fail "codesign not gated on APPLE_CERT"; fi
 if printf '%s' "$SRC" | grep -Fq -- '--options runtime'; then ok "codesign uses hardened-runtime options"; else fail "no --options runtime on codesign"; fi
 
-echo "-- StaticS: Info.plist version == repo VERSION (single source)"
-if [ -n "$VERSION_FILE" ]; then
-    if grep -A1 '<key>CFBundleShortVersionString</key>' "$PLIST" | grep -Fq "<string>$VERSION_FILE</string>"; then ok "CFBundleShortVersionString == VERSION"; else fail "CFBundleShortVersionString != VERSION ($VERSION_FILE)"; fi
-    if grep -A1 '<key>CFBundleVersion</key>' "$PLIST" | grep -Fq "<string>$VERSION_FILE</string>"; then ok "CFBundleVersion == VERSION"; else fail "CFBundleVersion != VERSION ($VERSION_FILE)"; fi
-else
-    fail "repo VERSION file missing"
-fi
+echo "-- Static: Info.plist version is single-sourced (placeholder, never a hardcoded real version)"
+if grep -Fq '@VERSION@' "$PLIST"; then ok "committed plist uses the @VERSION@ placeholder"; else fail "committed plist lacks the @VERSION@ placeholder"; fi
+if grep -Fq '<string>0.2.0</string>' "$PLIST"; then fail "committed plist hardcodes a real version string (stale-version risk)"; else ok "no hardcoded real version string in the committed plist"; fi
+# shellcheck disable=SC2016  # literal source text, not expansion
+if printf '%s' "$SRC" | grep -Fq 's|@VERSION@|$VERSION|g'; then ok "build-dmg.sh substitutes @VERSION@ with \$VERSION at build time"; else fail "build-dmg.sh does not substitute the version placeholder"; fi
+if [ -z "$VERSION_FILE" ]; then fail "repo VERSION file missing"; else ok "repo VERSION file present ($VERSION_FILE)"; fi
 
-echo "-- StaticS: aura close, bash -n"
+echo "-- Static: bash -n"
 if bash -n "$SCRIPT"; then ok "bash -n clean"; else fail "bash -n fails on $SCRIPT"; fi
 
 echo "-- Hermetic: fail closed on a missing/invalid version (no VERSION file)"
@@ -88,8 +87,8 @@ elif command -v hdiutil >/dev/null 2>&1; then
 <key>CFBundleIdentifier</key><string>org.glyphux.Glyphux</string>
 <key>CFBundleName</key><string>Glyphux</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>0.2.0</string>
+<key>CFBundleShortVersionString</key><string>@VERSION@</string>
+<key>CFBundleVersion</key><string>@VERSION@</string>
 </dict></plist>
 EOF
     # shellcheck disable=SC2016  # intentional literal script text
@@ -104,6 +103,13 @@ EOF
         mkdir -p "$ROOT/build/packaging"
         cp "$work/root/dist/Glyphux-0.2.0.dmg" "$ROOT/build/packaging/Glyphux-0.2.0.dmg"
         ok "artifact staged at build/packaging/Glyphux-0.2.0.dmg (CI upload)"
+        # MAC-1 end-to-end: the placeholder in the template plist was
+        # substituted with the resolved version inside the built .app.
+        if grep -A1 '<key>CFBundleShortVersionString</key>' "$work/root/dist/Glyphux.app/Contents/Info.plist" | grep -Fq '<string>0.2.0</string>' && grep -A1 '<key>CFBundleVersion</key>' "$work/root/dist/Glyphux.app/Contents/Info.plist" | grep -Fq '<string>0.2.0</string>'; then
+            ok "@VERSION@ substituted with 0.2.0 in the built .app plist"
+        else
+            fail "version placeholder was not substituted in the built .app plist"
+        fi
         if hdiutil imageinfo "$work/root/dist/Glyphux-0.2.0.dmg" 2>/dev/null | grep -qi 'UDZO'; then
             ok "dmg is UDZO format (hdiutil imageinfo)"
         else

@@ -25,8 +25,8 @@ VERSION="${1:-${VERSION:-}}"
 if [ -z "$VERSION" ]; then
     VERSION="$(cat "$ROOT/VERSION" 2>/dev/null || true)"
 fi
-if [ -z "$VERSION" ] || ! printf '%s' "$VERSION" | grep -Eq '^[0-9][0-9A-Za-z._+-]*$'; then
-    echo "build-appimage: VERSION required (bare semver, e.g. 0.2.0) — pass as \$1, set VERSION env, or ensure the repo VERSION file; got: '$VERSION'" >&2
+if [ -z "$VERSION" ] || ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "build-appimage: VERSION required (bare MAJOR.MINOR.PATCH semver, e.g. 0.2.0) — pass as \$1, set VERSION env, or ensure the repo VERSION file; got: '$VERSION'" >&2
     exit 1
 fi
 

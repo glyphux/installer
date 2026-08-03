@@ -27,8 +27,8 @@ VERSION="${1:-${VERSION:-}}"
 if [ -z "$VERSION" ]; then
     VERSION="$(cat "$ROOT/VERSION" 2>/dev/null || true)"
 fi
-if [ -z "$VERSION" ] || ! printf '%s' "$VERSION" | grep -Eq '^[0-9][0-9A-Za-z._+-]*$'; then
-    echo "build-dmg: VERSION required (bare semver, e.g. 0.2.0) — pass as \$1, set VERSION env, or ensure the repo VERSION file; got: '$VERSION'" >&2
+if [ -z "$VERSION" ] || ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "build-dmg: VERSION required (bare MAJOR.MINOR.PATCH semver, e.g. 0.2.0) — pass as \$1, set VERSION env, or ensure the repo VERSION file; got: '$VERSION'" >&2
     exit 1
 fi
 
@@ -64,6 +64,16 @@ echo "==> Assembling Glyphux.app in $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp -R "$APP_TEMPLATE/Contents/Info.plist" "$APP/Contents/Info.plist"
+# MAC-1: the version is single-sourced — the committed plist carries the
+# @VERSION@ placeholder; substitute the resolved version at build time so no
+# real version is ever hardcoded in the repo and the artifact always derives
+# from the repo VERSION file.
+sed -i.sav -e "s|@VERSION@|$VERSION|g" "$APP/Contents/Info.plist"
+rm -f "$APP/Contents/Info.plist.sav"
+if grep -Fq '@VERSION@' "$APP/Contents/Info.plist"; then
+    echo "build-dmg: plist version placeholder was not substituted (template plist must contain @VERSION@)" >&2
+    exit 1
+fi
 cp -R "$APP_TEMPLATE/Contents/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp -R "$APP_TEMPLATE/Contents/MacOS/launcher" "$APP/Contents/MacOS/launcher"
 chmod +x "$APP/Contents/MacOS/launcher"

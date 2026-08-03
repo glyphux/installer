@@ -1,16 +1,24 @@
 name: Packaging (I7/I8)
 
-# Real-runner packaging builds, WITHOUT secrets (dev CI always unsigned/unesigned:
+# Real-runner packaging builds, WITHOUT secrets (dev CI always unsigned:
 # codesign/notarize only ever run in the release pipeline when secrets are
 # present — see README "Release signing"; never staged here, never hardcoded).
 #
 # The static S16/S17/S18 contracts run on the smoke.yml lint job; these jobs
 # run the CONDITIONAL full builds on the matching native runner:
-#   - macos-dmg      : S16 hermetic .app -> UDZO .dmg build (hdiutil present),
-#                      uploads the .dmg artifact.
+#   - macos-dmg      : S16 hermetic .app -> UDZO .dmg build (hdiutil present).
 #   - linux-appimage : installs appimagetool, S18 hermetic AppDir -> AppImage
-#                      build, uploads the .AppImage artifact.
+#                      build.
 # Versions are single-sourced from the repo VERSION file (0.2.0 here).
+#
+# SMOKE FIXTURES (MAC-5): the .dmg/.AppImage produced here are hermetic
+# smoke fixtures — placeholder `glyphuxd`/`glyphux` stub binaries, a
+# synthetic AppIcon.icns / glyphux.png, NOT real product builds. They prove
+# the packaging pipeline end-to-end only. SHIPPING requires real artifacts:
+# the real AppIcon.icns (macos/app/Contents/Resources/) and
+# linux/desktop/glyphux.png must be committed, the real release binaries
+# supplied via BUILD_DIR, and signing via the release pipeline. The build
+# scripts fail closed without those assets — by design.
 on:
   push:
     branches: [dev]
@@ -18,38 +26,46 @@ on:
 
 jobs:
   macos-dmg:
-    name: macOS DMG (S16)
+    name: macOS DMG smoke (S16)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: S16 behavior contract + hermetic dmg build
+      - name: S16 behavior contract + hermetic dmg build (smoke fixture)
         shell: bash
         run: bash tests/macos-build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: glyphux-macos-dmg
+          name: glyphux-dmg-smoke
           path: build/packaging/Glyphux-*.dmg
           if-no-files-found: error
 
   linux-appimage:
-    name: Linux AppImage (S18)
+    name: Linux AppImage smoke (S18)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install appimagetool (best-effort download; not in apt)
+      - name: Install pinned appimagetool 1.9.1 (sha256-verified)
         shell: bash
         run: |
+          set -euo pipefail
+          # MAC-4: PINNED release (never 'continuous'). Tag 1.9.1, sha256
+          # verified at pin time against the official release asset
+          # (ed4ce84f…). If you bump the tag, update BOTH the URL and the
+          # checksum below — the download is refused otherwise.
           curl -fsSL -o /tmp/appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          printf '%s  %s\n' \
+            'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0' \
+            /tmp/appimagetool | sha256sum -c -
           chmod +x /tmp/appimagetool
           echo "/tmp" >> "$GITHUB_PATH"
-      - name: S18 behavior + hermetic AppImage build
+      - name: S18 behavior contract + hermetic AppImage build (smoke fixture)
         shell: bash
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"   # appimagetool itself is an AppImage; no FUSE needed in CI
         run: bash tests/linux-appimage.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: glyphux-linux-appimage
+          name: glyphux-appimage-smoke
           path: build/packaging/Glyphux-*.AppImage
           if-no-files-found: error
