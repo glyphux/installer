@@ -28,7 +28,10 @@ jobs:
       # signature policy, manifest cross-check, error transparency),
       # install-zip-slip (S9 safe extraction), install-signed-fixture (S8
       # hermetic end-to-end; the gpg round-trip portion SKIPs cleanly on
-      # runners without gpg — the policy itself is still fully covered).
+      # runners without gpg). setup-exe round (I6): setup-iss runs the S12
+      # static wrapper contract on BOTH runners (no iscc needed); the
+      # COMPILE smoke (S14) lives in the dedicated setup-exe job on
+      # windows-latest where Inno Setup is installed.
       - name: Hermetic engine test suite
         shell: pwsh
         run: |
@@ -40,7 +43,7 @@ jobs:
             'install-arm64', 'install-repair',
             'install-dryrun-smoke', 'launcher-smoke',
             'install-release-integrity', 'install-zip-slip',
-            'install-signed-fixture'
+            'install-signed-fixture', 'setup-iss'
           )
           $failed = @()
           foreach ($t in $tests) {
