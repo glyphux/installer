@@ -1,0 +1,55 @@
+name: Packaging (I7/I8)
+
+# Real-runner packaging builds, WITHOUT secrets (dev CI always unsigned/unesigned:
+# codesign/notarize only ever run in the release pipeline when secrets are
+# present — see README "Release signing"; never staged here, never hardcoded).
+#
+# The static S16/S17/S18 contracts run on the smoke.yml lint job; these jobs
+# run the CONDITIONAL full builds on the matching native runner:
+#   - macos-dmg      : S16 hermetic .app -> UDZO .dmg build (hdiutil present),
+#                      uploads the .dmg artifact.
+#   - linux-appimage : installs appimagetool, S18 hermetic AppDir -> AppImage
+#                      build, uploads the .AppImage artifact.
+# Versions are single-sourced from the repo VERSION file (0.2.0 here).
+on:
+  push:
+    branches: [dev]
+  pull_request:
+
+jobs:
+  macos-dmg:
+    name: macOS DMG (S16)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: S16 behavior contract + hermetic dmg build
+        shell: bash
+        run: bash tests/macos-build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glyphux-macos-dmg
+          path: build/packaging/Glyphux-*.dmg
+          if-no-files-found: error
+
+  linux-appimage:
+    name: Linux AppImage (S18)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install appimagetool (best-effort download; not in apt)
+        shell: bash
+        run: |
+          curl -fsSL -o /tmp/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          echo "/tmp" >> "$GITHUB_PATH"
+      - name: S18 behavior + hermetic AppImage build
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"   # appimagetool itself is an AppImage; no FUSE needed in CI
+        run: bash tests/linux-appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glyphux-linux-appimage
+          path: build/packaging/Glyphux-*.AppImage
+          if-no-files-found: error

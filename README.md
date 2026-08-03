@@ -121,6 +121,78 @@ surfaces that failure instead of a silent success.
   only, the produced setup.exe is never executed), and uploads the setup
   artifact. No signing cert in dev CI.
 
+## macOS DMG + Linux AppImage packaging (I7/I8)
+
+The same release binaries (`glyphuxd` + `glyphux` from a release build dir,
+`BUILD_DIR`) are wrapped for macOS and Linux by two thin, fail-closed build
+scripts — both shellcheck-clean, both single-sourcing the version from the
+repo `VERSION` file (arg `$1` / env `VERSION` override, never hardcoded).
+
+### macOS — `macos/dmg/build-dmg.sh`
+
+```sh
+BUILD_DIR=<dir with glyphuxd + glyphux> macos/dmg/build-dmg.sh [version]
+```
+
+- Assembles `Glyphux.app` fresh into `dist/` and wraps it in
+  `dist/Glyphux-<version>.dmg` (UDZO, volume `Glyphux <version>`).
+- Fail-closed: missing/invalid version, missing `BUILD_DIR` binaries,
+  missing `Info.plist`/`AppIcon.icns` (never fabricated in-repo), or a
+  missing `hdiutil` (not on macOS) each stop with a clear message and
+  non-zero exit.
+- `codesign` runs ONLY when an identity is provided via `APPLE_CERT`
+  (opt-in; never hardcoded). Without it the dmg is built unsigned.
+- `macos/app/Contents/Info.plist` carries `CFBundleShortVersionString` and
+  `CFBundleVersion` equal to the repo `VERSION` (single source; asserted by
+  `tests/macos-build.sh`).
+
+### macOS signing/notarization — `macos/signing/notarize.sh`
+
+```sh
+APPLE_CERT="Developer ID Application: <Team> (<ID>)" \
+APPLE_NOTARY_PROFILE=<keychain profile> \
+  macos/signing/notarize.sh
+```
+
+- Codesign (deep, hardened runtime), `notarytool submit --wait`, staple.
+- **Never passes the notary credential on argv.** Auth is via
+  `APPLE_NOTARY_PROFILE` (keychain profile) or the native env credentials
+  `APPLE_ID` + `APPLE_PASSWORD` + `APPLE_TEAM_ID`; the inline
+  `apple-id:password:team-id` argv form is deliberately removed (visible to
+  `ps`). Fails closed when no auth source is present. Secrets never live in
+  the repo and are never echoed.
+
+### Linux — `linux/appimage/build-appimage.sh`
+
+```sh
+BUILD_DIR=<dir with glyphuxd + glyphux> linux/appimage/build-appimage.sh [version]
+```
+
+- Assembles the standard AppDir (`AppRun` → `usr/bin/glyphuxd`, `glyphux`,
+  `glyphux.desktop` with `Exec=glyphuxd`, hicolor icon) into `dist/`, then
+  `appimagetool` produces `dist/Glyphux-<version>-x86_64.AppImage`.
+- Fail-closed: version, `BUILD_DIR` binaries, and icon
+  (`linux/desktop/glyphux.png`, never fabricated in-repo) are each guarded;
+  a missing `appimagetool` stops with a clear message after the AppDir is
+  assembled (exit 1).
+
+### Release signing (documented, never hardcoded)
+
+`codesign`/`notarize.sh` run ONLY when the release pipeline supplies the
+secrets (`APPLE_CERT`, `APPLE_NOTARY_PROFILE` or the `APPLE_ID` env trio) —
+never in dev CI, never committed. Artifacts from dev CI are unsigned by
+design; the release pipeline signs before publishing.
+
+### CI (`packaging.yml`)
+
+- `smoke.yml` lint job: static S16/S17/S18 contracts (`tests/macos-build.sh
+  --static`, `tests/macos-notarize.sh`, `tests/linux-appimage.sh --static`)
+  plus `build-scripts-lint.sh` (bash -n + shellcheck).
+- `macos-dmg` (macos-latest): hermetic S16 build — asserts a UDZO
+  `Glyphux-<version>.dmg` and uploads it as an artifact.
+- `linux-appimage` (ubuntu-latest): installs appimagetool, hermetic S18
+  build — asserts `Glyphux-<version>-x86_64.AppImage` and uploads it.
+
 ## Testing
 
 The smoke tests (`tests/install-dryrun-smoke.ps1`, `tests/launcher-smoke.ps1`)
