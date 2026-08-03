@@ -1,20 +1,35 @@
 #!/usr/bin/env bash
-# build-appimage.sh (Ticket T10e, linux/appimage) — assembles an AppImage
-# from a release build dir.
+# build-appimage.sh (Ticket T10e, linux/appimage; hardened per I8/S18) —
+# assembles an AppImage from a release build dir.
 #
 # Usage:
 #   BUILD_DIR=<dir with glyphuxd + glyphux binaries> ./appimage/build-appimage.sh [version]
 #
-# Creates the standard AppDir layout (launcher + glyphuxd + glyphux from
-# BUILD_DIR, .desktop + icon), then runs appimagetool when present. If
-# appimagetool is NOT installed the script stops with a clear message
-# after assembling the AppDir — the AppDir itself is still inspectable.
+# Version is SINGLE-SOURCED: arg $1, else env VERSION, else the repo VERSION
+# file — fail-closed (bare semver only; nothing hardcoded). Creates the
+# standard AppDir layout (launcher + glyphuxd + glyphux from BUILD_DIR,
+# .desktop + icon), then runs appimagetool when present. If appimagetool is
+# NOT installed the script stops with a clear message after assembling the
+# AppDir — the AppDir itself is still inspectable.
+#
+# Hermetic override (for behavior tests / CI smoke builds):
+#   GLYPHUX_ROOT  - alternate root (redirects dist/, VERSION read,
+#                    linux/desktop/ assets)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$HERE/../.." && pwd)"
+ROOT="${GLYPHUX_ROOT:-$(cd "$HERE/../.." && pwd)}"
 
-VERSION="${1:-$(cat "$ROOT/VERSION" 2>/dev/null || echo 0.2.0)}"
+# --- Version: single source, fail-closed (bare semver only). ---
+VERSION="${1:-${VERSION:-}}"
+if [ -z "$VERSION" ]; then
+    VERSION="$(cat "$ROOT/VERSION" 2>/dev/null || true)"
+fi
+if [ -z "$VERSION" ] || ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "build-appimage: VERSION required (bare MAJOR.MINOR.PATCH semver, e.g. 0.2.0) — pass as \$1, set VERSION env, or ensure the repo VERSION file; got: '$VERSION'" >&2
+    exit 1
+fi
+
 BUILD_DIR="${BUILD_DIR:-$ROOT/dist}"
 APPDIR="$ROOT/dist/Glyphux.AppDir"
 ICON_SOURCE="${ICON_SOURCE:-$ROOT/linux/desktop/glyphux.png}"
