@@ -9,12 +9,36 @@
       - glyphux-<version>-windows-<arch>.zip  (contains glyphux.exe,
         glyphuxd.exe, VERSION)
       - SHA256SUMS                            (sha256sum-format listing)
+      - release-manifest.json                 (deterministic artifact list:
+        per-platform sha256/size) plus, when the release is signed,
+        release-manifest.json.sig (detached ASCII-armored GPG signature of
+        the manifest bytes).
     Resolution: latest release by default; pin with $env:GLYPHUX_VERSION
-    (e.g. "v0.2.0"). Every archive is verified against the release's
-    SHA256SUMS before extraction. Installs to
+    (e.g. "v0.2.0"). Trust chain (I4): the signed manifest is verified
+    against a pinned public key (installer/keys/release-pubkey.asc — see
+    keys/README.md) BEFORE SHA256SUMS is trusted, then the manifest's
+    sha256 is cross-checked against SHA256SUMS (fetched exactly once), then
+    the archive is verified against the AUTHENTICATED manifest entry
+    (sha256 + size) — the single authoritative source, so no TOCTOU window
+    exists between two SHA256SUMS fetches. Extraction is zip-slip-safe
+    (A3): every zip entry is validated, nothing escapes the staging dir,
+    and the extracted glyphuxd.exe hash must match its zip entry. Installs to
     %LOCALAPPDATA%\Programs\Glyphux, keeps data in %LOCALAPPDATA%\Glyphux,
     creates a Start Menu shortcut that launches the LAUNCHER (which starts
     the daemon with GLYPHUX_DATA_DIR set and opens the browser).
+
+    Signature policy (documented, behavior-tested):
+      - No key file installed (default in this repo) + no .sig  -> dev
+        mode: verification skipped, manifest still cross-checked.
+      - -RequireSignature forces verification: an unsigned release or a
+        missing key fails closed.
+      - A pinned key + a .sig present -> always verified; a non-verifying
+        signature fails closed.
+      - A pinned key + NO .sig on the stable/beta channel -> unsigned
+        release refused; on the 'dev' channel it is permitted (dev
+        releases may be unsigned).
+      - A .sig present but no key pinned -> refused (never silently
+        trust a signature we cannot verify).
 
     Versioned, transactional layout (I3) under the app root:
         %LOCALAPPDATA%\Programs\Glyphux\
@@ -46,6 +70,7 @@ param(
     [switch]$Current,
     [switch]$Quiet,
     [switch]$RemoveData,
+    [switch]$RequireSignature,
     [string]$Version = '',
     [string]$Channel = 'stable',
     [int]$Port = 8080
@@ -144,10 +169,12 @@ function Get-GlyphuxReleaseAsset {
     $base = "https://github.com/glyphux/glyphux/releases/download/$tag"
     $zip = "glyphux-$fileVer-windows-$Arch.zip"
     return [pscustomobject]@{
-        Version = $Version
-        ZipName = $zip
-        ZipUrl  = "$base/$zip"
-        SumsUrl = "$base/SHA256SUMS"
+        Version      = $Version
+        ZipName      = $zip
+        ZipUrl       = "$base/$zip"
+        SumsUrl      = "$base/SHA256SUMS"
+        ManifestUrl  = "$base/release-manifest.json"
+        SigUrl       = "$base/release-manifest.json.sig"
     }
 }
 
@@ -182,6 +209,225 @@ function Test-GlyphuxChecksum {
         throw "checksum mismatch for ${ZipName}: want $want, got $got"
     }
     return $true
+}
+
+# --- I4 signed release metadata + A3 zip-slip-safe extraction ------------
+
+# Get-GlyphuxKeyPath: the pinned GPG public key used to verify
+# release-manifest.json.sig. The repo ships NO key file (see
+# keys/README.md); the operator pins the real release public key here at
+# release time. With the key absent the default policy is dev mode
+# (verification off unless -RequireSignature forces it).
+function Get-GlyphuxKeyPath {
+    return Join-Path $PSScriptRoot '..\keys\release-pubkey.asc'
+}
+
+# Test-GlyphuxSignaturePolicy: decides, from the facts already fetched
+# (does a .sig exist? is a public key pinned? is verification forced?),
+# whether the signature MUST be verified. Returns $true (verify) or $false
+# (skip — documented dev policy). Throws — fail-closed — when the facts add
+# up to an untrustworthy release instead of silently skipping:
+#   -RequireSignature + no .sig            -> unsigned release not permitted
+#   -RequireSignature + no pinned key      -> no pinned public key
+#   key pinned + no .sig + stable/beta     -> unsigned release not permitted
+#   key pinned + no .sig + dev channel     -> permitted (dev may be unsigned)
+#   .sig present but no key pinned         -> refused (never trust a
+#                                             signature we cannot verify)
+function Test-GlyphuxSignaturePolicy {
+    [CmdletBinding()]
+    param([bool]$RequireSignature, [bool]$KeyExists, [bool]$SigExists, [string]$Channel)
+    if ($RequireSignature) {
+        if (-not $SigExists) {
+            throw 'unsigned release not permitted: -RequireSignature is set but the release has no release-manifest.json.sig'
+        }
+        if (-not $KeyExists) {
+            throw 'signature verification required but no pinned public key found (expected installer\keys\release-pubkey.asc)'
+        }
+        return $true
+    }
+    if ($KeyExists) {
+        if ($SigExists) { return $true }
+        if ($Channel -eq 'dev') { return $false }  # documented: the dev channel permits unsigned releases
+        throw "unsigned release not permitted: a public key is pinned but the release has no release-manifest.json.sig (channel '$Channel' requires a signed manifest)"
+    }
+    if ($SigExists) {
+        throw 'release is signed but no pinned public key is installed to verify it (installer\keys\release-pubkey.asc missing) — refusing to trust a signature we cannot verify'
+    }
+    return $false  # dev mode: no key, no signature
+}
+
+# Test-GlyphuxManifestSignature: verify release-manifest.json.sig against
+# the pinned public key with gpg's detached-signature semantics
+# (gpg --verify <sig> <manifest>) inside a throwaway keyring holding only
+# the pinned key. Fails closed: a missing gpg, an unimportable key, or a
+# non-verifying signature all throw clear errors — a signature that was
+# requested is never silently skipped. Behavior tests stub this function;
+# $script:HarnessRealSigVerify keeps the real one for the S8 gpg round-trip.
+function Test-GlyphuxManifestSignature {
+    [CmdletBinding()]
+    param([string]$ManifestPath, [string]$SigPath, [string]$KeyPath)
+    $gpg = Get-Command gpg -ErrorAction SilentlyContinue
+    if (-not $gpg) {
+        throw 'signature verification failed: gpg is not installed (cannot verify the release manifest signature against the pinned public key)'
+    }
+    # NB: a throwaway keyring (never the caller's $HOME/.gnupg) is imported
+    # into — the pinned key is the ONLY key the verifier trusts.
+    $gpgHome = Join-Path ([System.IO.Path]::GetTempPath()) "glyphux-gpg-$PID"
+    if (Test-Path $gpgHome) { Remove-Item -Path $gpgHome -Recurse -Force -ErrorAction SilentlyContinue }
+    [System.IO.Directory]::CreateDirectory($gpgHome) | Out-Null
+    try {
+        & $gpg.Source --homedir $gpgHome --batch --import $KeyPath 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "signature verification failed: could not import the pinned public key $KeyPath" }
+        & $gpg.Source --homedir $gpgHome --batch --verify $SigPath $ManifestPath 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'signature verification failed: the release manifest signature does not verify against the pinned public key' }
+        return $true
+    }
+    finally {
+        Remove-Item -Path $gpgHome -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Compare-GlyphuxManifestSums: cross-check the release manifest's sha256 for
+# the target zip against the release's SHA256SUMS listing — one source of
+# truth (I4). Also verifies the manifest's version matches the requested
+# install version. Throws on any divergence; the install never proceeds on
+# an inconsistent release.
+function Compare-GlyphuxManifestSums {
+    [CmdletBinding()]
+    param([string]$ManifestPath, [string]$SumsUrl, [string]$ZipName, [string]$Version = '')
+    $manifest = Get-Content -Raw -Path $ManifestPath | ConvertFrom-Json
+    if (-not $manifest.platforms) { throw 'release manifest has no platforms list' }
+    $entry = $manifest.platforms | Where-Object { $_.zip -eq $ZipName } | Select-Object -First 1
+    if (-not $entry) { throw "release manifest does not list $ZipName" }
+    $sha = [string]$entry.sha256
+    if ($sha.Length -ne 64 -or $sha -notmatch '^[0-9a-fA-F]+$') {
+        throw "release manifest has no valid 64-hex sha256 for $ZipName"
+    }
+    if ($Version -and $manifest.version) {
+        $wantVer = "$Version".Trim() -replace '^v', ''
+        $manVer = "$($manifest.version)".Trim() -replace '^v', ''
+        if ($manVer -ne $wantVer) {
+            throw "release manifest version '$manVer' does not match install version '$wantVer'"
+        }
+    }
+    $sums = (Invoke-WebRequest -UseBasicParsing -Uri $SumsUrl).Content -split "`n"
+    $want = $null
+    foreach ($line in $sums) {
+        $parts = $line.Trim() -split '\s+'
+        if ($parts.Count -ge 2 -and $parts[1] -eq $ZipName) { $want = $parts[0]; break }
+    }
+    if (-not $want) { throw "SHA256SUMS does not list $ZipName" }
+    if ($sha.ToLowerInvariant() -ne $want.ToLowerInvariant()) {
+        throw "release manifest sha256 for $ZipName ($sha) does not match SHA256SUMS ($want) — refusing to install an inconsistent release"
+    }
+    return $true
+}
+
+# Test-GlyphuxZipAgainstManifest: after the manifest has been verified
+# (signature per policy) and cross-checked against SHA256SUMS, the ZIP is
+# verified against the AUTHENTICATED manifest entry — sha256 AND byte size
+# (INST-MED-2). This is the single authoritative source for the artifact:
+# SHA256SUMS is fetched exactly once (inside the cross-check), so there is
+# no window in which two separate checks could observe different SHA256SUMS
+# content (TOCTOU). Throws fail-closed on any divergence.
+function Test-GlyphuxZipAgainstManifest {
+    [CmdletBinding()]
+    param([string]$ZipPath, [string]$ManifestPath, [string]$ZipName)
+    $manifest = Get-Content -Raw -Path $ManifestPath | ConvertFrom-Json
+    $entry = $manifest.platforms | Where-Object { $_.zip -eq $ZipName } | Select-Object -First 1
+    if (-not $entry) { throw "release manifest does not list $ZipName" }
+    $want = [string]$entry.sha256
+    if ($want.Length -ne 64 -or $want -notmatch '^[0-9a-fA-F]+$') {
+        throw "release manifest has no valid 64-hex sha256 for $ZipName"
+    }
+    $got = (Get-FileHash -Algorithm SHA256 -Path $ZipPath).Hash.ToLowerInvariant()
+    if ($got -ne $want.ToLowerInvariant()) {
+        throw "checksum mismatch for ${ZipName}: manifest lists sha256 $want, got $got"
+    }
+    if ($null -ne $entry.size) {
+        $actual = (Get-Item -Path $ZipPath).Length
+        if ([long]$entry.size -ne $actual) {
+            throw "size mismatch for ${ZipName}: manifest lists $($entry.size) bytes, actual $actual — refusing to install"
+        }
+    }
+    return $true
+}
+
+# Expand-GlyphuxArchive: zip-slip-safe extraction (A3). Validates EVERY
+# entry before writing it — rejects backslash separators, absolute paths,
+# drive-letter prefixes, '..' traversal segments, and empty/malformed
+# segments — then extracts with System.IO.Compression into $Destination
+# only. A single offending entry aborts the whole extraction: nothing is
+# ever written outside $Destination.
+function Expand-GlyphuxArchive {
+    [CmdletBinding()]
+    param([string]$ZipPath, [string]$Destination)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if (-not (Test-Path $Destination)) {
+        New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    }
+    $client = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        foreach ($entry in $client.Entries) {
+            $name = $entry.FullName
+            if ($name -match '\\') {
+                throw "zip entry '$name' contains a backslash separator (zip-slip blocked)"
+            }
+            if ([System.IO.Path]::IsPathRooted($name) -or ($name -match '^[A-Za-z]:')) {
+                throw "zip entry '$name' is an absolute path or drive prefix (zip-slip blocked)"
+            }
+            # INST-LOW-1: segment validation runs BEFORE the directory branch
+            # — a crafted '../' dir entry (trailing slash) must be rejected
+            # like any other traversal, never silently normalized into a
+            # parent-directory creation. The trailing '/' of a legit dir entry
+            # is trimmed first so it does not count as an empty segment.
+            $isDir = $name.EndsWith('/')
+            $trimmed = if ($isDir) { $name.TrimEnd('/') } else { $name }
+            $segments = $trimmed -split '/'
+            if ($segments -contains '..') {
+                throw "zip entry '$name' contains a '..' traversal segment (zip-slip blocked)"
+            }
+            if ($segments -contains '') {
+                throw "zip entry '$name' has an empty path segment (malformed; zip-slip blocked)"
+            }
+            if ($isDir) {
+                [System.IO.Directory]::CreateDirectory([System.IO.Path]::Combine($Destination, $trimmed)) | Out-Null
+                continue
+            }
+            $target = [System.IO.Path]::GetFullPath((Join-Path $Destination $name))
+            $destRoot = [System.IO.Path]::GetFullPath((Join-Path $Destination '.'))
+            if (-not $target.StartsWith($destRoot + [System.IO.Path]::DirectorySeparatorChar)) {
+                throw "zip entry '$name' escapes the destination directory (zip-slip blocked)"
+            }
+            $dir = [System.IO.Path]::GetDirectoryName($target)
+            if ($dir -and -not (Test-Path $dir)) { [System.IO.Directory]::CreateDirectory($dir) | Out-Null }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)
+        }
+    }
+    finally {
+        $client.Dispose()
+    }
+}
+
+# Get-GlyphuxZipEntryHash: sha256 of one zip entry, hashed from the entry
+# stream (no temp file materialized).
+function Get-GlyphuxZipEntryHash {
+    [CmdletBinding()]
+    param([string]$ZipPath, [string]$EntryName)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $client = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        $entry = $client.Entries | Where-Object { $_.FullName -eq $EntryName } | Select-Object -First 1
+        if (-not $entry) { throw "zip $ZipPath has no entry '$EntryName'" }
+        $stream = $entry.Open()
+        try {
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            $bytes = $sha.ComputeHash($stream)
+            return ([BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+        }
+        finally { $stream.Dispose() }
+    }
+    finally { $client.Dispose() }
 }
 
 # --- I3: versioned layout helpers -----------------------------------------
@@ -463,6 +709,10 @@ function Invoke-GlyphuxInstall {
         [string]$Channel = 'stable',
         [int]$Port = 8080,
         [int]$HealthTimeoutSec = 30,
+        [string]$ManifestUrl = '',
+        [string]$SigUrl = '',
+        [string]$KeyPath = (Get-GlyphuxKeyPath),
+        [switch]$RequireSignature,
         [switch]$DryRun
     )
     # C4: reject anything that could escape a path/URL before it is used.
@@ -472,6 +722,7 @@ function Invoke-GlyphuxInstall {
     if ($DryRun) {
         Write-Output '[DRY RUN] Plan (nothing was downloaded, written, or launched):'
         Write-Output "Release: $ZipUrl"
+        Write-Output "Integrity: fetch release-manifest.json; verify its signature (when a .sig and the pinned key are present, or -RequireSignature forces it), cross-check manifest sha256 vs SHA256SUMS"
         Write-Output "Checksum: verify sha256 of $ZipName against $SumsUrl (SHA256SUMS)"
         Write-Output "Install to: $InstallRoot (versioned layout: versions\$Version + current)"
         Write-Output "Data in: $DataDir"
@@ -480,30 +731,96 @@ function Invoke-GlyphuxInstall {
         return
     }
 
-    # L1c: $tmp and $staging are cleaned up on EVERY path (success or
-    # failure) — a failed checksum/validation/health check must not leak
-    # downloads or extracted files.
+    # L1c: $tmp, $staging and $integrityDir are cleaned up on EVERY path
+    # (success or failure) — a failed checksum/signature/validation/health
+    # check must not leak downloads, extracted files, or manifest/sig files.
     $tmp = $null
     $staging = $null
     $backupDir = $null
+    $integrityDir = $null
     try {
         # 1. Download the archive to a temp path.
         $tmp = Join-Path ([System.IO.Path]::GetTempPath()) $ZipName
         Write-GlyphuxInfo "Downloading $ZipUrl"
         Invoke-WebRequest -UseBasicParsing -Uri $ZipUrl -OutFile $tmp
 
-        # 2. Verify against the release SHA256SUMS BEFORE any extraction.
-        Test-GlyphuxChecksum -ZipPath $tmp -SumsUrl $SumsUrl -ZipName $ZipName
+        # 2. Release integrity (I4): fetch the signed release manifest BEFORE
+        #    trusting SHA256SUMS; verify its signature per policy; cross-check
+        #    its sha256 against SHA256SUMS; then verify the ZIP against the
+        #    AUTHENTICATED manifest entry (sha256 + size) — the single
+        #    authoritative source (INST-MED-2). Any failure here aborts
+        #    BEFORE extraction — an unsigned/unverifiable/inconsistent
+        #    release never reaches staging or the live layout.
+        if ($ManifestUrl) {
+            $integrityDir = Join-Path ([System.IO.Path]::GetTempPath()) "glyphux-integrity-$PID"
+            [System.IO.Directory]::CreateDirectory($integrityDir) | Out-Null
+            $manifestPath = Join-Path $integrityDir 'release-manifest.json'
+            $sigPath = Join-Path $integrityDir 'release-manifest.json.sig'
+            try {
+                # The signature covers the EXACT manifest bytes — write them
+                # verbatim (no Set-Content newline mangling, no BOM) so the
+                # .sig verifies against the same bytes the release signed.
+                [System.IO.File]::WriteAllText($manifestPath, [string]((Invoke-WebRequest -UseBasicParsing -Uri $ManifestUrl).Content), (New-Object System.Text.UTF8Encoding($false)))
+            }
+            catch {
+                throw "failed to fetch release manifest from ${ManifestUrl}: $($_.Exception.Message)"
+            }
+            $sigExists = $false
+            try {
+                [System.IO.File]::WriteAllText($sigPath, [string]((Invoke-WebRequest -UseBasicParsing -Uri $SigUrl).Content), (New-Object System.Text.UTF8Encoding($false)))
+                $sigExists = $true
+            }
+            catch {
+                # INST-LOW-2 honesty: a genuine HTTP 404/410 means "this
+                # release has no .sig" -> the signature policy decides
+                # (unsigned). ANY other failure (DNS, connection refused,
+                # timeout, 5xx) is a transport/server problem and must NOT
+                # be misread as "unsigned" — a suppressed sig could be an
+                # active MITM.
+                $sigStatus = 0
+                try { $sigStatus = [int]$_.Exception.Response.StatusCode } catch { $sigStatus = 0 }
+                if ($sigStatus -ne 404 -and $sigStatus -ne 410) {
+                    throw "failed to fetch release signature from ${SigUrl}: $($_.Exception.Message)"
+                }
+            }
+            $keyExists = [bool](Test-Path $KeyPath)
+            if (Test-GlyphuxSignaturePolicy -RequireSignature:$RequireSignature -KeyExists $keyExists -SigExists $sigExists -Channel $Channel) {
+                Test-GlyphuxManifestSignature -ManifestPath $manifestPath -SigPath $sigPath -KeyPath $KeyPath
+                Write-GlyphuxInfo 'Verified release-manifest.json signature against the pinned public key'
+            }
+            Compare-GlyphuxManifestSums -ManifestPath $manifestPath -SumsUrl $SumsUrl -ZipName $ZipName -Version $Version
+            Write-GlyphuxInfo 'Cross-checked release manifest sha256 against SHA256SUMS'
+            # INST-MED-2: the ZIP is verified against the AUTHENTICATED
+            # manifest entry — sha256 AND size. SHA256SUMS was fetched exactly
+            # once (the cross-check above), so there is no TOCTOU window
+            # between two separate SHA256SUMS fetches.
+            Test-GlyphuxZipAgainstManifest -ZipPath $tmp -ManifestPath $manifestPath -ZipName $ZipName
+            Write-GlyphuxInfo 'Verified zip sha256 and size against the release manifest'
+        }
+        else {
+            # No manifest in scope (direct/legacy callers): verify the zip
+            # against the release SHA256SUMS as before.
+            Test-GlyphuxChecksum -ZipPath $tmp -SumsUrl $SumsUrl -ZipName $ZipName
+        }
 
         # 3. Extract into a STAGING temp dir — never write into the live layout
-        #    in place (an interrupted in-place extract would corrupt it).
+        #    in place (an interrupted in-place extract would corrupt it). A3:
+        #    zip-slip-safe extraction validates every entry (no '..', absolute
+        #    paths, drive prefixes, or backslash separators).
         $staging = Join-Path ([System.IO.Path]::GetTempPath()) "glyphux-stage-$PID"
         if (Test-Path $staging) { Remove-Item -Path $staging -Recurse -Force -ErrorAction SilentlyContinue }
-        New-Item -ItemType Directory -Force -Path $staging | Out-Null
-        Expand-Archive -Path $tmp -DestinationPath $staging -Force
+        Expand-GlyphuxArchive -ZipPath $tmp -Destination $staging
 
         # 4. Validate the staged artifact set BEFORE touching the live layout.
         Test-GlyphuxStagedInstall -StagingDir $staging -Version $Version | Out-Null
+
+        # 4b. A3: the extracted glyphuxd.exe must hash-match its zip entry
+        #     (extraction is faithful; nothing tampered in transit).
+        $exeEntryHash = Get-GlyphuxZipEntryHash -ZipPath $tmp -EntryName 'glyphuxd.exe'
+        $exeFileHash = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $staging 'glyphuxd.exe')).Hash.ToLowerInvariant()
+        if ($exeFileHash -ne $exeEntryHash.ToLowerInvariant()) {
+            throw "extracted glyphuxd.exe sha256 ($exeFileHash) does not match its zip entry ($exeEntryHash) — extraction integrity check failed"
+        }
 
         # 5. Stop a running daemon BEFORE swapping binaries (Windows file locks).
         $prev = Get-GlyphuxCurrentVersion -InstallRoot $InstallRoot
@@ -603,6 +920,7 @@ function Invoke-GlyphuxInstall {
         }
         if ($tmp -and (Test-Path $tmp)) { Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue }
         if ($staging -and (Test-Path $staging)) { Remove-Item -Path $staging -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($integrityDir -and (Test-Path $integrityDir)) { Remove-Item -Path $integrityDir -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 
@@ -655,6 +973,7 @@ function Invoke-GlyphuxMain {
         [switch]$Current,
         [switch]$Quiet,
         [switch]$RemoveData,
+        [switch]$RequireSignature,
         [string]$Version = '',
         [string]$Channel = 'stable',
         [int]$Port = 8080
@@ -684,7 +1003,9 @@ function Invoke-GlyphuxMain {
         $target = if ($env:GLYPHUX_VERSION) { $env:GLYPHUX_VERSION } else { 'latest' }
     }
     $asset = Get-GlyphuxReleaseAsset -Version $target -Arch (Get-GlyphuxArchitecture) -DryRun:$dry
-    Invoke-GlyphuxInstall -ZipUrl $asset.ZipUrl -SumsUrl $asset.SumsUrl -ZipName $asset.ZipName -Version $asset.Version -InstallRoot $installRoot -DataDir $dataDir -Channel $Channel -Port $Port -DryRun:$dry
+    Invoke-GlyphuxInstall -ZipUrl $asset.ZipUrl -SumsUrl $asset.SumsUrl -ZipName $asset.ZipName `
+        -ManifestUrl $asset.ManifestUrl -SigUrl $asset.SigUrl -RequireSignature:$RequireSignature `
+        -Version $asset.Version -InstallRoot $installRoot -DataDir $dataDir -Channel $Channel -Port $Port -DryRun:$dry
 }
 
 # Main flow — runs only when executed as a script (dot-sourcing imports the
@@ -692,9 +1013,12 @@ function Invoke-GlyphuxMain {
 # clear user-facing message; success behavior is unchanged.
 if ($MyInvocation.InvocationName -ne '.') {
     try {
-        Invoke-GlyphuxMain -DryRun:$DryRun -Uninstall:$Uninstall -Repair:$Repair -Current:$Current -Quiet:$Quiet -RemoveData:$RemoveData -Version $Version -Channel $Channel -Port $Port
+        Invoke-GlyphuxMain -DryRun:$DryRun -Uninstall:$Uninstall -Repair:$Repair -Current:$Current -Quiet:$Quiet -RemoveData:$RemoveData -RequireSignature:$RequireSignature -Version $Version -Channel $Channel -Port $Port
     }
     catch {
+        # S10: verification/checksum/manifest errors propagate with their
+        # REAL message (the prefix only adds context — it never re-labels a
+        # signature/checksum/manifest failure as a connectivity problem).
         throw "glyphux: $($_.Exception.Message)"
     }
 }

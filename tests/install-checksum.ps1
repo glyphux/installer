@@ -9,7 +9,7 @@
     listing. Network is stubbed (Invoke-WebRequest returns a local fake
     field) so nothing is ever downloaded. Also asserts, by raw source-text
     line numbers, that the Get-FileHash verify statement textually precedes
-    the Expand-Archive statement in windows/install.ps1.
+    the Expand-GlyphuxArchive statement in windows/install.ps1.
 
     Run: pwsh -NoProfile -File tests/install-checksum.ps1
 #>
@@ -120,16 +120,16 @@ finally {
     Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# --- Ordering assertion: Get-FileHash verify precedes Expand-Archive in source ---
+# --- Ordering assertion: Get-FileHash verify precedes Expand-GlyphuxArchive in source ---
 Write-Host ''
 Write-Host '=== INST-01 Case 4: verify statement precedes extraction in source ==='
 $srcFile = Join-Path $root 'windows\install.ps1'
 $hashLine = (Select-String -Path $srcFile -Pattern 'Get-FileHash').LineNumber | Select-Object -First 1
-$extractLine = (Select-String -Path $srcFile -Pattern 'Expand-Archive').LineNumber | Select-Object -First 1
+$extractLine = (Select-String -Path $srcFile -Pattern 'Expand-GlyphuxArchive').LineNumber | Select-Object -First 1
 $ordered = $hashLine -lt $extractLine
 Write-Case -Given "windows/install.ps1 source text" `
-           -When   "we grep the line numbers of Get-FileHash and Expand-Archive" `
-           -Then   "Get-FileHash (line $hashLine) precedes Expand-Archive (line $extractLine)" `
+           -When   "we grep the line numbers of Get-FileHash and Expand-GlyphuxArchive" `
+           -Then   "Get-FileHash (line $hashLine) precedes Expand-GlyphuxArchive (line $extractLine)" `
            -Pass   $ordered
 
 if ($failures -gt 0) {
