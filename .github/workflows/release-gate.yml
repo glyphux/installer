@@ -1,0 +1,53 @@
+name: Release Gate (Scoop manifest integrity)
+
+# C1: hard, RELEASE-time gate. Runs on every v* tag push and refuses the
+# release if windows/scoop/glyphux.json carries an all-zeros (placeholder)
+# hash or a hash that does not match the release artifact's SHA256SUMS.
+#
+# Why it matters: an all-zeros hash makes the Scoop manifest UNUSABLE —
+# Scoop does not skip verification; it ABORTS the install with a
+# "Hash check failed!" error, so the manifest would be broken (uninstallable)
+# rather than unverified. This gate keeps that broken manifest from ever
+# shipping attached to a tagged release.
+#
+# Release ordering: this workflow runs on the tag push and compares the
+# manifest hash against the release's SHA256SUMS. It therefore ASSUMES the
+# core repo (glyphux/glyphux) has already published the release artifacts
+# (zip + SHA256SUMS) for that tag before the installer tag is pushed — if
+# they are not yet published, the SHA256SUMS download 404s and this gate
+# fails closed. Intended order: publish the core release FIRST, then push
+# the installer tag (and fill windows/scoop/glyphux.json "hash" from that
+# release's SHA256SUMS).
+#
+# Dev/PR CI treats the same check as NON-blocking (see smoke.yml); THIS is
+# where the placeholder must be gone before a release ships.
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  scoop-manifest-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail closed on a zero/placeholder Scoop hash
+        shell: pwsh
+        continue-on-error: false
+        run: ./tests/scoop-hash.ps1
+      - name: Manifest hash matches the release SHA256SUMS
+        shell: pwsh
+        continue-on-error: false
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $manifest = Get-Content -Raw -Path ./windows/scoop/glyphux.json | ConvertFrom-Json
+          $zip = [System.IO.Path]::GetFileName($manifest.url)
+          $sums = (Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/glyphux/glyphux/releases/download/$tag/SHA256SUMS").Content
+          $want = @($sums -split "`n" | ForEach-Object {
+              $p = ($_.Trim() -split '\s+')
+              if ($p.Count -ge 2 -and $p[1] -eq $zip) { $p[0] }
+          } | Where-Object { $_ } | Select-Object -First 1)
+          if (-not $want) { throw "SHA256SUMS for $tag does not list $zip" }
+          if ($manifest.hash -ne $want.ToLowerInvariant()) {
+            throw "Scoop manifest hash '$($manifest.hash)' does not match the release SHA-256 '$want' for $zip"
+          }
+          Write-Host "Scoop manifest hash OK: $($manifest.hash)"
