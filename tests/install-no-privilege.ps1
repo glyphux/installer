@@ -18,10 +18,15 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $installSrc = Get-Content -Raw -Path (Join-Path $root 'windows\install.ps1')
 $launcherSrc = Get-Content -Raw -Path (Join-Path $root 'launcher\launcher.ps1')
+# The setup.exe wrapper (Inno .iss) inherits the same no-admin / no-service /
+# per-user posture — scan it alongside the engine and launcher.
+$setupSrc = if (Test-Path (Join-Path $root 'windows\setup.iss')) { Get-Content -Raw -Path (Join-Path $root 'windows\setup.iss') } else { '' }
+$setupName = if (Test-Path (Join-Path $root 'windows\setup.iss')) { 'windows/setup.iss' } else { $null }
 $files = @(
     @{ Name = 'windows/install.ps1';    Text = $installSrc },
     @{ Name = 'launcher/launcher.ps1'; Text = $launcherSrc }
 )
+if ($setupName) { $files += @{ Name = $setupName; Text = $setupSrc } }
 
 $failures = 0
 function Write-Case {
