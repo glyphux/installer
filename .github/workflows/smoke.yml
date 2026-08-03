@@ -24,6 +24,11 @@ jobs:
       # is the RELEASE-time gate (see release-gate.yml) and stays red by
       # design while windows/scoop/glyphux.json ships an all-zeros
       # placeholder hash (no real release artifact exists yet).
+      # Release-integrity round (I4/A3): install-release-integrity (S6/S7/S10
+      # signature policy, manifest cross-check, error transparency),
+      # install-zip-slip (S9 safe extraction), install-signed-fixture (S8
+      # hermetic end-to-end; the gpg round-trip portion SKIPs cleanly on
+      # runners without gpg — the policy itself is still fully covered).
       - name: Hermetic engine test suite
         shell: pwsh
         run: |
@@ -33,7 +38,9 @@ jobs:
             'launcher-open-url',
             'install-data-dir', 'install-state', 'install-uninstall',
             'install-arm64', 'install-repair',
-            'install-dryrun-smoke', 'launcher-smoke'
+            'install-dryrun-smoke', 'launcher-smoke',
+            'install-release-integrity', 'install-zip-slip',
+            'install-signed-fixture'
           )
           $failed = @()
           foreach ($t in $tests) {
