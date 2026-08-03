@@ -1,28 +1,61 @@
 name: Smoke
 
-# Behavior-first installer smoke tests (Ticket T10d). Both runners ship
-# pwsh preinstalled — windows-latest exercises the real Windows semantics,
-# ubuntu-latest keeps the tests honest about their hermetic (offline, no
-# machine mutation) claims. No secrets are used.
+# Behavior-first installer tests (Ticket T10d) + release gate wiring.
+# Both runners ship pwsh preinstalled — windows-latest exercises the real
+# Windows semantics, ubuntu-latest keeps the tests honest about their
+# hermetic (offline, no machine mutation) claims. No secrets are used.
 on:
   push:
     branches: [dev]
   pull_request:
 
 jobs:
-  smoke:
+  engine-tests:
+    name: engine tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         os: [windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
-      - name: install.ps1 dry-run smoke
+      # C1: the full hermetic behavior-first suite — every engine test plus
+      # the two legacy smokes. The loop exits non-zero (failing the job) if
+      # ANY test fails. scoop-hash.ps1 is deliberately NOT in this list: it
+      # is the RELEASE-time gate (see release-gate.yml) and stays red by
+      # design while windows/scoop/glyphux.json ships an all-zeros
+      # placeholder hash (no real release artifact exists yet).
+      # Release-integrity round (I4/A3): install-release-integrity (S6/S7/S10
+      # signature policy, manifest cross-check, error transparency),
+      # install-zip-slip (S9 safe extraction), install-signed-fixture (S8
+      # hermetic end-to-end; the gpg round-trip portion SKIPs cleanly on
+      # runners without gpg). setup-exe round (I6): setup-iss runs the S12
+      # static wrapper contract on BOTH runners (no iscc needed); the
+      # COMPILE smoke (S14) lives in the dedicated setup-exe job on
+      # windows-latest where Inno Setup is installed.
+      - name: Hermetic engine test suite
         shell: pwsh
-        run: ./tests/install-dryrun-smoke.ps1
-      - name: launcher smoke
-        shell: pwsh
-        run: ./tests/launcher-smoke.ps1
+        run: |
+          $tests = @(
+            'install-checksum', 'install-offline', 'install-no-privilege',
+            'install-transactional', 'launcher-single-instance',
+            'launcher-open-url',
+            'install-data-dir', 'install-state', 'install-uninstall',
+            'install-arm64', 'install-repair',
+            'install-dryrun-smoke', 'launcher-smoke',
+            'install-release-integrity', 'install-zip-slip',
+            'install-signed-fixture', 'setup-iss'
+          )
+          $failed = @()
+          foreach ($t in $tests) {
+            Write-Host "==> $t"
+            & ./tests/$t.ps1
+            if ($LASTEXITCODE -ne 0) { $failed += $t }
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "FAILED: $($failed -join ', ')" -ForegroundColor Red
+            exit 1
+          }
+          Write-Host 'ALL ENGINE TESTS PASS' -ForegroundColor Green
 
   lint:
     runs-on: ubuntu-latest
@@ -31,3 +64,14 @@ jobs:
       - name: Lint packaging scripts (bash -n, shellcheck when present)
         shell: bash
         run: bash tests/build-scripts-lint.sh
+      # Scoop manifest hash check — NON-BLOCKING in dev/PR CI (C1). The
+      # manifest ships an all-zeros placeholder hash until the real 0.2.0
+      # release exists, so this step is red by design; continue-on-error
+      # keeps dev CI green while still surfacing the red as a visible
+      # reminder on every PR. The HARD gate is release-gate.yml, which runs
+      # on every v* tag push and FAILS the release if the hash is still a
+      # placeholder or does not match the release's SHA256SUMS.
+      - name: Scoop manifest hash check (non-blocking in dev CI; hard gate at release time)
+        shell: pwsh
+        continue-on-error: true
+        run: ./tests/scoop-hash.ps1
