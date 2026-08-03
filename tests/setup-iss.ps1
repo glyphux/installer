@@ -138,6 +138,11 @@ $cResultCode = $iss -match 'ResultCode'
 $cResultCheck = $iss -match 'ResultCode\s*<>\s*0'
 $cMsgBox = $iss -match 'SuppressibleMsgBox|MsgBox\('
 $cRaise = $iss -match 'RaiseException'
+# Inno Pascal API: RaiseException(const Msg: String; const Kind: TExceptionKind)
+# — MSG first, KIND second. A msg string fragment must precede ', erInternalError)'.
+$cRaiseOrderGood = $iss -match "(?s)RaiseException\s*\(\s*'[^']*'.*?, erInternalError\s*\)"
+# And no Kind-first call may remain anywhere (the pre-fix buggy shape).
+$cRaiseNoKindFirst = -not ($iss -match 'RaiseException\s*\(\s*erInternalError')
 $cLogPath = $iss -match 'LOCALAPPDATA.*Glyphux.*logs'
 $cNoRun = -not ($iss -match '(?m)^\[Run\]')
 $cFileQuote = $iss -match '-File "'
@@ -157,6 +162,11 @@ Write-Case -Given 'windows/setup.iss [Code] section' `
            -Then   'the engine exit code is checked (ResultCode <> 0) and a failure MsgBox is shown (SuppressibleMsgBox), then the wizard aborts (RaiseException)' `
            -Pass   ($cResultCode -and $cResultCheck -and $cMsgBox -and $cRaise) `
            -Detail "ResultCode: $cResultCode <>0 check: $cResultCheck MsgBox: $cMsgBox RaiseException: $cRaise"
+Write-Case -Given 'windows/setup.iss [Code] RaiseException calls' `
+           -When   'we check the argument order against the Inno Pascal API' `
+           -Then   'RaiseException uses Msg FIRST, Kind SECOND (RaiseException(''...msg...'', erInternalError)) — no Kind-first call remains' `
+           -Pass   ($cRaiseOrderGood -and $cRaiseNoKindFirst) `
+           -Detail "msg-before-Kind call present: $cRaiseOrderGood Kind-first call present: $(-not $cRaiseNoKindFirst)"
 Write-Case -Given 'windows/setup.iss [Code] section' `
            -When   'we scan the failure dialog for a log pointer' `
            -Then   'the failure dialog names the install log path (%LOCALAPPDATA%\Glyphux\logs)' `

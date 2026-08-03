@@ -99,8 +99,8 @@ begin
                    'with code ' + IntToStr(ResultCode) + '. See the install log ' +
                    'under %LOCALAPPDATA%\Glyphux\logs, or uninstall and reinstall.';
       SuppressibleMsgBox(EngineMsg, mbCriticalError, MB_OK, MB_OK);
-      RaiseException(erInternalError, 'Glyphux engine failed (exit code ' +
-                     IntToStr(ResultCode) + ') — installation aborted.');
+      RaiseException('Glyphux engine failed (exit code ' +
+                     IntToStr(ResultCode) + ') — installation aborted.', erInternalError);
     end;
   end
   else
@@ -108,8 +108,8 @@ begin
     EngineMsg := 'Glyphux could not be installed: the engine could not be ' +
                  'started. See the install log under %LOCALAPPDATA%\Glyphux\logs.';
     SuppressibleMsgBox(EngineMsg, mbCriticalError, MB_OK, MB_OK);
-    RaiseException(erInternalError, 'Glyphux engine could not be started ' +
-                   '— installation aborted.');
+    RaiseException('Glyphux engine could not be started ' +
+                   '— installation aborted.', erInternalError);
   end;
 end;
 
